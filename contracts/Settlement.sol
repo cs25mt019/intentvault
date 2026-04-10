@@ -73,7 +73,7 @@ contract Settlement {
     mapping(uint256 => address) public auctionWinner;
     mapping(uint256 => uint256) public auctionClaimedAt;
     // ── Events ───────────────────────────────────────────────
-
+    event SolverSlashed(address indexed solver, address indexed user, uint256 amount);
     event AuctionClaimed(
         uint256 indexed intentId,
         address indexed solver,
@@ -109,6 +109,9 @@ contract Settlement {
         IntentRegistry.SolverProfile memory profile =
             registry.getSolverProfile(msg.sender);
         if (!profile.registered) revert NotRegisteredSolver();
+        // Block solver if stake is zero — must top up first
+        if (profile.stake == 0)
+            revert NotRegisteredSolver();
         _;
     }
 
@@ -120,7 +123,7 @@ contract Settlement {
     //   Step 2 → Deploy Settlement.sol passing Registry address
     //   Step 3 → Redeploy Registry with correct Settlement address
 
-    constructor(address _registry) {
+   constructor(address payable _registry) {
         registry = IntentRegistry(_registry);
         owner = msg.sender;
     }
@@ -330,33 +333,30 @@ contract Settlement {
     // intentId → which intent to expire and potentially slash
 
     function triggerExpiry(uint256 intentId) external {
-
-        // ── Get intent data ───────────────────────────────────
         IntentRegistry.Intent memory intent = registry.getIntent(intentId);
 
-        // ── Check deadline has passed ─────────────────────────
         require(
             block.timestamp > intent.expiry,
             "Intent not yet expired"
         );
 
-        // ── Slash solver if they claimed but never settled ────
-        // auctionWinner is address(0) if nobody claimed
-        // If a solver DID claim but never settled → slash them
         address claimed = auctionWinner[intentId];
 
         if (claimed != address(0)) {
             uint256 slashAmount = registry.MIN_SOLVER_STAKE();
+
+            // Slash solver — reduces their stake in Registry
             registry.slashSolver(
                 claimed,
                 slashAmount,
                 "Claimed auction but failed to settle"
             );
+
+            // Compensate the user with slashed ETH
+            registry.compensateUser(intent.user, slashAmount);
         }
 
-        // ── Mark intent as expired in Registry ────────────────
         registry.expireIntent(intentId);
-
         emit RefundIssued(intentId, intent.user);
     }
 

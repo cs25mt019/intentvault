@@ -41,7 +41,7 @@ contract IntentRegistry {
     address public owner; //the deployers address
 
     // ── Events ───────────────────────────────────────────────
-
+    event SlashCompensation(address indexed user, uint256 amount);
     event IntentSubmitted(
         uint256 indexed intentId,
         address indexed user,
@@ -331,6 +331,26 @@ contract IntentRegistry {
             solvers[solver].failed
         );
     }
+    // ── Compensate User from Slashed Stake ───────────────────
+    // Called by Settlement when a solver is slashed
+    // Sends slashed ETH directly to the affected user
+    // This makes slashing meaningful — user gets real compensation
+    //
+    // NOVEL FEATURE:
+    // No production system compensates users from slashed stake
+    // Our system gives slashed ETH directly to the harmed user
+
+    function compensateUser(
+        address user,
+        uint256 amount
+    ) external onlySettlement {
+        require(address(this).balance >= amount, "Insufficient contract balance")
+        ;
+        (bool sent, ) = payable(user).call{value: amount}("");
+        require(sent, "ETH transfer failed");
+
+        emit SlashCompensation(user, amount);
+    }
     // ── Cancel Intent ────────────────────────────────────────
     // User can cancel their own open intent at any time.
     // Only the original user can cancel their own intent.
@@ -402,7 +422,7 @@ contract IntentRegistry {
             && block.timestamp <= intents[id].expiry;
     }
 
-    function getOpenIntents(uint256 from, uint256 count)
+   function getOpenIntents(uint256 from, uint256 count)
         external
         view
         returns (Intent[] memory result)
@@ -417,4 +437,9 @@ contract IntentRegistry {
         }
     }
 
-}
+    // ── Receive ETH ──────────────────────────────────────────
+    // Allows contract to hold ETH for user compensation
+    // when solvers are slashed
+    receive() external payable {}
+
+}  // ← this is the final closing brace of the contract
